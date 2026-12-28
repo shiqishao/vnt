@@ -74,6 +74,8 @@ pub(crate) trait RouteBackend {
     fn add(&mut self, route: &Route) -> std::io::Result<()>;
     fn delete(&mut self, route: &Route) -> std::io::Result<()>;
     fn contains(&mut self, route: &Route) -> std::io::Result<bool>;
+    /// 是否存在相同目标网段+前缀的路由（忽略 if_index / gateway）
+    fn contains_prefix(&mut self, route: &Route) -> std::io::Result<bool>;
 }
 
 #[cfg(any(not(target_os = "linux"), feature = "route-manager"))]
@@ -93,6 +95,12 @@ impl RouteBackend for SystemRouteBackend {
             existing.destination() == route.destination()
                 && existing.prefix() == route.prefix()
                 && existing.if_index() == route.if_index()
+        }))
+    }
+    fn contains_prefix(&mut self, route: &Route) -> std::io::Result<bool> {
+        Ok(self.0.list()?.iter().any(|existing| {
+            existing.destination() == route.destination()
+                && existing.prefix() == route.prefix()
         }))
     }
     fn add(&mut self, route: &Route) -> std::io::Result<()> {
@@ -152,6 +160,14 @@ impl<B: RouteBackend> RouteReconciler<B> {
                 continue;
             }
             let route = self.route(&input);
+            match self.backend.contains_prefix(&route) {
+                Ok(true) => {
+                    log::info!("skip route [{route}]: prefix already exists in system routes");
+                    continue;
+                }
+                Ok(false) => {}
+                Err(error) => log::warn!("check route [{route}] error: {error:?}"),
+            }
             match self.backend.add(&route) {
                 Ok(()) => {
                     self.installed.push(input);
@@ -189,6 +205,9 @@ mod tests {
     impl RouteBackend for Ipv6Backend {
         fn contains(&mut self, route: &Route) -> std::io::Result<bool> {
             Ok(self.routes.lock().unwrap().contains(route))
+        }
+        fn contains_prefix(&mut self, _route: &Route) -> std::io::Result<bool> {
+            Ok(false)
         }
         fn add(&mut self, route: &Route) -> std::io::Result<()> {
             if std::mem::take(&mut self.fail_next_add) {
@@ -234,6 +253,10 @@ mod tests {
 
     impl RouteBackend for MockBackend {
         fn contains(&mut self, _route: &Route) -> std::io::Result<bool> {
+            Ok(false)
+        }
+
+        fn contains_prefix(&mut self, _route: &Route) -> std::io::Result<bool> {
             Ok(false)
         }
 
@@ -315,6 +338,51 @@ mod tests {
 
         let events = events.lock().unwrap();
         assert_eq!(events.len(), 3);
+    }
+
+    /// 系统路由表中已存在同前缀路由（如本地网卡 192.168.6.0/24 dev wlp44s0）时
+    /// 跳过添加，且不记入 installed，退出时也不会误删本地路由
+    #[test]
+    fn existing_prefix_in_system_routes_is_skipped_and_not_deleted() {
+        struct PrefixBackend {
+            events: Arc<Mutex<Vec<String>>>,
+            existing_prefix: &'static str,
+        }
+        impl RouteBackend for PrefixBackend {
+            fn contains(&mut self, _route: &Route) -> std::io::Result<bool> {
+                Ok(false)
+            }
+            fn contains_prefix(&mut self, route: &Route) -> std::io::Result<bool> {
+                Ok(route.to_string().contains(self.existing_prefix))
+            }
+            fn add(&mut self, route: &Route) -> std::io::Result<()> {
+                self.events.lock().unwrap().push(format!("add {route}"));
+                Ok(())
+            }
+            fn delete(&mut self, route: &Route) -> std::io::Result<()> {
+                self.events.lock().unwrap().push(format!("delete {route}"));
+                Ok(())
+            }
+        }
+        let events = Arc::new(Mutex::new(Vec::new()));
+        {
+            let mut reconciler = RouteReconciler {
+                backend: PrefixBackend {
+                    events: events.clone(),
+                    existing_prefix: "192.168.6.0/24",
+                },
+                if_index: 7,
+                installed: Vec::new(),
+            };
+            let local = input("192.168.6.0/24", [10, 26, 0, 2]);
+            let remote = input("172.16.0.0/16", [10, 26, 0, 3]);
+            reconciler.reconcile(vec![local.clone(), remote.clone()]);
+            assert_eq!(reconciler.installed, vec![remote]);
+        }
+        let events = events.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(events[0].starts_with("add ") && events[0].contains("172.16.0.0/16"));
+        assert!(events[1].starts_with("delete ") && events[1].contains("172.16.0.0/16"));
     }
 
     #[test]

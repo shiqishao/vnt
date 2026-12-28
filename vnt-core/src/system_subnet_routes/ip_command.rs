@@ -104,6 +104,13 @@ impl RouteBackend for SystemRouteBackend {
         Ok(!output.stdout.iter().all(u8::is_ascii_whitespace))
     }
 
+    fn contains_prefix(&mut self, route: &Route) -> io::Result<bool> {
+        let mut command = route.ip_command("show");
+        command.arg("exact").arg(route.prefix());
+        let output = run_ip(&mut command, "show")?;
+        Ok(!output.stdout.iter().all(u8::is_ascii_whitespace))
+    }
+
     fn add(&mut self, route: &Route) -> io::Result<()> {
         self.modify("add", route)
     }
