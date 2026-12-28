@@ -124,6 +124,7 @@ impl ConnectRegConfig {
             network_code: self.network_code.to_string(),
             device_id: self.device_id.to_string(),
             ip: self.ip.get().map(|network| network.ip),
+            prefix_len: self.ip.get().map(|network| network.prefix_len),
             name: identity.name,
             version: env!("CARGO_PKG_VERSION").to_string(),
             key_sign: self.key_sign.clone(),

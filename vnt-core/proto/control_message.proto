@@ -17,6 +17,7 @@ message RegRequestMsg {
   string network_code = 1;
   string device_id = 2;
   optional fixed32 ip = 3;
+  optional uint32 prefix_len = 17;
   string name = 4;
   string version = 5;
   optional string key_sign = 6;
