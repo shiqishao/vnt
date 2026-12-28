@@ -123,7 +123,6 @@ impl RouteReconciler<SystemRouteBackend> {
 impl<B: RouteBackend> RouteReconciler<B> {
     fn route(&self, input: &NetInput) -> Route {
         Route::new(input.net.network().into(), input.net.prefix_len())
-            .with_gateway(input.target_ip.into())
             .with_if_index(self.if_index)
     }
 
