@@ -516,6 +516,7 @@ pub struct StartConfig {
     #[serde(default)]
     pub punch_model: Vec<String>,
     pub cert_mode: Option<String>,
+    #[serde(default)]
     pub network_code: String,
     pub device_id: Option<String>,
     pub device_name: Option<String>,
@@ -585,6 +586,9 @@ impl StartConfig {
 
     fn validate(&self) -> anyhow::Result<()> {
         self.validate_local()?;
+        if self.network_code.trim().is_empty() {
+            bail!("必须指定 network_code")
+        }
         if self.server.is_empty() && self.ip.is_none() {
             bail!("未配置服务器时必须指定虚拟 IP")
         }
